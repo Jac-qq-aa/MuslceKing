@@ -3,6 +3,7 @@
 """
 from typing import Optional, Dict, Any
 import uuid
+import json
 from sqlalchemy.orm import Session
 from muscleking.app.agents.models.model_chat import SessionInfo
 from muscleking.app.agents.lg_builder import graph
@@ -54,7 +55,7 @@ async def save_message(db: Session, session_id: str, message: str, is_user: bool
         content=message,
         is_user=is_user,
         route=route,
-        message_metadata=metadata,
+        message_metadata=_json_safe(metadata),
         order_index=max_order + 1
     )
     db.add(chat_message)
@@ -62,6 +63,13 @@ async def save_message(db: Session, session_id: str, message: str, is_user: bool
     db.refresh(chat_message)
     
     return message_id
+
+
+def _json_safe(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Convert metadata to data SQLAlchemy JSON columns can serialize."""
+    if value is None:
+        return None
+    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
 
 async def process_agent_query(message: str, session_id: str,
                             image_path: Optional[str] = None,
@@ -111,7 +119,7 @@ async def process_agent_query(message: str, session_id: str,
             }
         }
     except Exception as e:
-        logger.error(f"Agent查询处理失败: {e}", exc_info=True)
+        logger.exception("Agent查询处理失败: {}", e)
         return {
             "message": "抱歉，处理您的请求时出现错误。",
             "route": "error",

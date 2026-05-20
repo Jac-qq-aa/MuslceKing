@@ -131,6 +131,7 @@ def _heuristic_router(question: str) -> Optional[Router]:
     ]
 
     general_keywords = [
+        "你好", "您好", "嗨", "hello", "hi", "谢谢", "感谢",
         "天气", "笑话", "故事", "翻译", "怎么写代码", "调试",
          "推荐电影", "推荐书", "如何学习", "考试",
     ]
@@ -235,7 +236,11 @@ async def respond_to_general_query(
     )
 
     messages = [{"role": "system", "content": system_prompt}] + state.messages
-    response = await model.ainvoke(messages)
+    try:
+        response = await model.ainvoke(messages)
+    except Exception as exc:
+        logger.warning("general-query LLM response failed: {}", exc)
+        response = AIMessage(content="健身小伙伴您好～我在这里，可以帮您解答训练动作、计划、营养和恢复相关问题。")
     return {"messages": [response]}
 
 
@@ -441,6 +446,16 @@ async def create_kb_query(
         return {"messages": [ai_message]}
     except Exception as exc:
         logger.warning("KB multi-tool workflow unavailable (%s); falling back to direct search.", exc)
+        return {
+            "messages": [
+                AIMessage(
+                    content=(
+                        "健身小伙伴您好～当前知识库检索服务暂时不可用。"
+                        "您可以继续描述训练目标、动作或营养问题，我会尽量基于当前可用能力帮您处理。"
+                    )
+                )
+            ]
+        }
 
     # # Fallback: direct KB query
     # if knowledge_service is None:
@@ -516,29 +531,10 @@ async def create_research_plan(
     from muscleking.app.agents.cyper_tools.cypher_dict import \
         predefined_cypher_dict
 
-    # 定义菜谱助手服务范围
+    # 定义健身助手服务范围
     scope_description = """
-    菜谱智能助手服务范围：为您提供全方位的烹饪指导和美食知识，包括但不限于：
-
-    🍳 菜谱查询与制作指导
-    - 各类中华料理的详细做法和烹饪技巧
-    - 食材用量、烹饪时长、火候掌握
-    - 分步骤的烹饪指导和小贴士
-
-    🥬 食材知识与营养价值
-    - 食材的营养成分和健康功效
-    - 食材的选购、储存和处理方法
-    - 食材之间的搭配和替代建议
-
-    🌶️ 口味与烹饪技法
-    - 各种口味特点（麻辣、酱香、清淡等）
-    - 不同烹饪方法（炒、蒸、煮、炖、烤等）
-    - 菜品分类（热菜、凉菜、汤品、主食等）
-
-    💊 食疗养生建议
-    - 食材的中医食疗功效
-    - 季节性饮食调理建议
-    - 特定人群的饮食注意事项
+    健身智能助手服务范围：训练动作、目标肌群、训练计划、训练记录、身体指标、器械使用、
+    训练类型对比、恢复建议、营养与运动科学科普等健身相关问题。
 
     暂不支持：政治、娱乐八卦、新闻时事、天气预报、网购推荐、医疗诊断等非健身相关内容。
     """
@@ -564,9 +560,22 @@ async def create_research_plan(
         "route_type": _ensure_router(getattr(state, "router", None)).type,
     }
 
-    # 执行工作流
-    response = await multi_tool_workflow.ainvoke(input_state)
-    return {"messages": [AIMessage(content=response["answer"])]}
+    try:
+        response = await multi_tool_workflow.ainvoke(input_state)
+        return {"messages": [AIMessage(content=response["answer"])]}
+    except Exception as exc:
+        logger.warning("research workflow unavailable: {}", exc)
+        return {
+            "messages": [
+                AIMessage(
+                    content=(
+                        "当前图谱/大模型服务暂时不可用。深蹲训练可先按基础要点执行："
+                        "双脚约与肩同宽，脚尖微外展，收紧核心，屈髋屈膝下蹲，"
+                        "膝盖方向与脚尖一致，背部保持中立，起身时用腿部和臀部发力。"
+                    )
+                )
+            ]
+        }
 
 
 
@@ -576,22 +585,26 @@ checkpointer = MemorySaver()
 # 定义状态图
 builder = StateGraph(AgentState, input=InputState)
 # 添加节点
-builder.add_node(analyze_and_route_query) # 意图识别
+builder.add_node("analyze_and_route_query", analyze_and_route_query) # 意图识别
 
-builder.add_node(respond_to_general_query)# 默认回复
-builder.add_node(get_additional_info) # 额外信息
-builder.add_node(create_research_plan)  # 这里是lightrag neo4j-query
-builder.add_node(create_kb_query)
+builder.add_node("respond_to_general_query", respond_to_general_query)# 默认回复
+builder.add_node("get_additional_info", get_additional_info) # 额外信息
+builder.add_node("create_research_plan", create_research_plan)  # 这里是lightrag neo4j-query
+builder.add_node("create_kb_query", create_kb_query)
 # builder.add_node(create_image_query)
 # builder.add_node(create_file_query)
 
 # 添加边
-builder.add_edge(START, analyze_and_route_query)
-builder.add_conditional_edges(analyze_and_route_query, route_query)
+builder.add_edge(START, "analyze_and_route_query")
+builder.add_conditional_edges(
+    "analyze_and_route_query",
+    route_query,
+    {
+        "respond_to_general_query": "respond_to_general_query",
+        "get_additional_info": "get_additional_info",
+        "create_research_plan": "create_research_plan",
+        "create_kb_query": "create_kb_query",
+    },
+)
 
 graph = builder.compile(checkpointer=checkpointer)
-
-
-
-
-

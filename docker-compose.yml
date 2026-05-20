@@ -1,6 +1,23 @@
-version: '3.8'
-
 services:
+  neo4j:
+    image: neo4j:5-community
+    container_name: muscleking_neo4j
+    restart: always
+    environment:
+      NEO4J_AUTH: neo4j/muscleking
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512m
+      NEO4J_dbms_security_procedures_unrestricted: apoc.*
+      NEO4J_dbms_security_procedures_allowlist: apoc.*
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+
   mysql:
     image: mysql:8.0
     container_name: muscleking_mysql
@@ -18,4 +35,6 @@ services:
     command: --default-authentication-plugin=mysql_native_password
 
 volumes:
+  neo4j_data:
+  neo4j_logs:
   mysql_data:

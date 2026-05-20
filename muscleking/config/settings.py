@@ -42,7 +42,7 @@ class Settings(BaseSettings):
 
     # 数据库配置
     DATABASE_URL: str = Field(
-        default="mysql+pymysql://muscleking_user:musclepass@localhost:3306/muscleking_db",
+        default="sqlite:///./muscleking.db",
         description="Database connection URL"
     )
 
@@ -120,5 +120,22 @@ class Settings(BaseSettings):
         default=0.8,
         description="Minimum rerank score required for vector results (e.g., Milvus)",
     )
+
+    # Optional knowledge-base service integration. Keep these defaults disabled so
+    # the API can boot without the ingest/search service running locally.
+    INGEST_SERVICE_URL: Optional[str] = Field(default=None, description="Knowledge ingest service base URL")
+    KB_ENABLE_EXTERNAL_SEARCH: bool = Field(default=False, description="Enable external KB search")
+    KB_EXTERNAL_SEARCH_URL: Optional[str] = Field(default=None, description="External KB search URL")
+    KB_EXTERNAL_SEARCH_TIMEOUT: float = Field(default=10.0, description="External KB search timeout")
+    KB_MILVUS_SIMILARITY_THRESHOLD: float = Field(default=0.2, description="Milvus KB similarity threshold")
+    KB_POSTGRES_SIMILARITY_THRESHOLD: float = Field(default=0.2, description="PostgreSQL KB similarity threshold")
+    KB_POSTGRES_RERANK_SCORE_THRESHOLD: float = Field(default=0.8, description="PostgreSQL KB rerank threshold")
+    KB_POSTGRES_RERANK_THRESHOLD: float = Field(default=0.8, description="Legacy PostgreSQL KB rerank threshold")
+
+    # LightRAG defaults used by customer_node.py. They are optional at runtime.
+    LIGHTRAG_WORKING_DIR: str = Field(default="./lightrag_storage", description="LightRAG working directory")
+    LIGHTRAG_RETRIEVAL_MODE: str = Field(default="hybrid", description="LightRAG retrieval mode")
+    LIGHTRAG_TOP_K: int = Field(default=5, description="LightRAG top-k")
+    LIGHTRAG_MAX_TOKEN_SIZE: int = Field(default=1200, description="LightRAG max token size")
 
 settings = Settings()

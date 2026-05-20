@@ -37,7 +37,7 @@ def test_create_session():
         print(f"创建会话异常: {e}")
         return None
 
-def test_send_chat_message(session_id):
+def send_chat_message(session_id):
     """测试发送聊天消息"""
     print(f"\n测试发送聊天消息 (会话ID: {session_id})...")
     try:
@@ -80,7 +80,7 @@ def test_send_chat_without_session():
         print(f"发送消息异常: {e}")
         return None
 
-def test_get_chat_messages(session_id):
+def get_chat_messages(session_id):
     """测试获取会话消息"""
     print(f"\n测试获取会话消息 (会话ID: {session_id})...")
     try:
@@ -123,7 +123,7 @@ def test_get_sessions():
         print(f"获取会话列表异常: {e}")
         return False
 
-def test_delete_session(session_id):
+def delete_session(session_id):
     """测试删除会话"""
     print(f"\n测试删除会话 (会话ID: {session_id})...")
     try:
@@ -160,22 +160,22 @@ def main():
         return False
     
     # 测试2: 发送聊天消息（使用现有会话）
-    if not test_send_chat_message(session_id_1):
+    if not send_chat_message(session_id_1):
         print("发送聊天消息失败")
     
     # 测试3: 再次发送消息到同一会话
-    if not test_send_chat_message(session_id_1):
+    if not send_chat_message(session_id_1):
         print("再次发送消息失败")
     
     # 测试4: 获取会话消息
-    if not test_get_chat_messages(session_id_1):
+    if not get_chat_messages(session_id_1):
         print("获取会话消息失败")
     
     # 测试5: 不提供会话ID发送消息（创建新会话）
     session_id_2 = test_send_chat_without_session()
     if session_id_2:
         # 获取新会话的消息
-        test_get_chat_messages(session_id_2)
+        get_chat_messages(session_id_2)
     
     # 测试6: 获取会话列表
     if not test_get_sessions():
@@ -183,10 +183,10 @@ def main():
     
     # 测试7: 删除会话
     if session_id_1:
-        test_delete_session(session_id_1)
+        delete_session(session_id_1)
     
     if session_id_2:
-        test_delete_session(session_id_2)
+        delete_session(session_id_2)
     
     # 再次获取会话列表，验证删除效果
     print("\n验证删除后的会话列表:")

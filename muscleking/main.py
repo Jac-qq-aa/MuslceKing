@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from muscleking.config.settings import settings
 from loguru import logger
 from muscleking.app.api.v1 import api_v1_router
+from muscleking.app.persistence.core.database import init_db
 
 # 创建FastAPI应用
 app = FastAPI(
@@ -50,8 +51,7 @@ async def startup_event() -> None:
     logger.info("Debug mode: {}", settings.DEBUG)
     logger.info("API docs available at http://{}:{}/docs", settings.HOST, settings.PORT)
 
-    # 后续实现启动时自动创建数据库表
-    pass
+    init_db(create_all=True)
 
 @app.on_event("shutdown")
 async def shutdown_event() -> None:

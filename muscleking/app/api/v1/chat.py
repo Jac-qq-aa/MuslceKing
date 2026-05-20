@@ -20,7 +20,7 @@ async def chat(
     具有Agent智能体聊天功能的API端点
     """
     # 获取或创建会话
-    session_id = get_or_create_session(db, request.session_id, request.user_id)
+    session_id = await get_or_create_session(db, request.session_id, request.user_id)
 
     # 存储用户消息
     await save_message(db, session_id, request.message, is_user=True)

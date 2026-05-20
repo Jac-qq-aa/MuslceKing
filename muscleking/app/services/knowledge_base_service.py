@@ -8,12 +8,13 @@ from uuid import uuid4
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from loguru import logger
-from langchain_community.embeddings import HuggingFaceEmbeddings
 
 from muscleking.config import settings
-import torch
-from .vector_store import VectorStore
-from sentence_transformers import CrossEncoder
+
+try:
+    from .vector_store import VectorStore
+except ModuleNotFoundError:  # pragma: no cover - optional Milvus dependency
+    VectorStore = Any  # type: ignore
 
 # 注意，exercise_id对应父文档的id，chunk_id(即ids)对应子文档的id
 class KnowledgeBaseService:
@@ -37,7 +38,17 @@ class KnowledgeBaseService:
             separators=["\n\n", "\n", "。", "！", "？", " "],
         )
 
-        # 载入嵌入模型
+        # 载入嵌入模型。模型相关依赖较重，延迟到真正使用知识库服务时导入，
+        # 避免普通 API 启动被 torch/sentence-transformers 阻塞。
+        try:
+            import torch
+            from langchain_community.embeddings import HuggingFaceEmbeddings
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "KnowledgeBaseService requires ML dependencies. "
+                "Install torch and sentence-transformers before using KB search/ingest."
+            ) from exc
+
         device = "cuda" if torch.cuda.is_available() else "cpu"
         self.embeddings = HuggingFaceEmbeddings(
             model_name= settings.EMBEDDING_MODEL_NAME,
@@ -52,22 +63,39 @@ class KnowledgeBaseService:
         )
         
         # 载入向量存储
-        self.vector_store = vector_store or VectorStore(
-            collection_name=settings.MILVUS_COLLECTION,
-            host=settings.MILVUS_HOST,
-            port=settings.MILVUS_PORT,
-            dimension=settings.EMBEDDING_DIMENSION,
-            index_type=settings.MILVUS_INDEX_TYPE,
-            metric_type=settings.MILVUS_METRIC_TYPE,
-        )
+        if vector_store is None:
+            try:
+                from .vector_store import VectorStore as MilvusVectorStore
+            except ModuleNotFoundError as exc:
+                raise RuntimeError(
+                    "KnowledgeBaseService requires pymilvus when no vector_store is provided."
+                ) from exc
+            vector_store = MilvusVectorStore(
+                collection_name=settings.MILVUS_COLLECTION,
+                host=settings.MILVUS_HOST,
+                port=settings.MILVUS_PORT,
+                dimension=settings.EMBEDDING_DIMENSION,
+                index_type=settings.MILVUS_INDEX_TYPE,
+                metric_type=settings.MILVUS_METRIC_TYPE,
+            )
+
+        self.vector_store = vector_store
         
         # 载入重排序模型
-        self.reranker = CrossEncoder(
-            settings.RERANK_MODEL,
-            device=device,
-        )
-
         self.enable_rerank = settings.ENABLE_RERANK if settings.ENABLE_RERANK else False
+        self.reranker = None
+        if self.enable_rerank:
+            try:
+                from sentence_transformers import CrossEncoder
+            except ModuleNotFoundError as exc:
+                raise RuntimeError(
+                    "KnowledgeBaseService rerank requires sentence-transformers. "
+                    "Set ENABLE_RERANK=false or install sentence-transformers."
+                ) from exc
+            self.reranker = CrossEncoder(
+                settings.RERANK_MODEL,
+                device=device,
+            )
 
         logger.info(
             "KnowledgeBaseService 初始化完成 (chunk_size=%s, chunk_overlap=%s)",
@@ -394,4 +422,3 @@ class KnowledgeBaseService:
             parts.append(f"动作指导：{', '.join(instructions)}")
 
         return "\n".join(parts)
-

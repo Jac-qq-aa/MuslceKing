@@ -6,7 +6,6 @@ from typing import Any, Callable, Coroutine, List, Dict, Optional
 import os
 from pydantic import BaseModel, Field
 import numpy as np
-from transformers import AutoTokenizer,AutoModel
 
 try:
     from lightrag import LightRAG, QueryParam
@@ -148,6 +147,13 @@ class LightRAGAPI:
         np.ndarray
             嵌入向量数组，形状为 (len(texts), embedding_dim)
         """
+        try:
+            from transformers import AutoModel, AutoTokenizer
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "LightRAG embedding requires transformers. Install transformers before using LightRAG."
+            ) from exc
+
         return EmbeddingFunc(
             embedding_dim = settings.EMBEDDING_DIMENSION,
             func=lambda texts: hf_embed(
