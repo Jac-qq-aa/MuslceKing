@@ -71,6 +71,37 @@ def _json_safe(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         return None
     return json.loads(json.dumps(value, ensure_ascii=False, default=str))
 
+
+def _extract_media_sources(agent_state: Dict[str, Any]) -> list[Dict[str, Any]]:
+    """Collect exercise media URLs from graph query records."""
+    media: list[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for cypher in agent_state.get("cyphers", []) or []:
+        records = getattr(cypher, "records", None)
+        if records is None and isinstance(cypher, dict):
+            records = cypher.get("records")
+        rows = []
+        if isinstance(records, dict):
+            rows = records.get("rows") or records.get("result") or []
+        elif isinstance(records, list):
+            rows = records
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            url = row.get("媒体") or row.get("gif_url") or row.get("media_url")
+            name = row.get("动作") or row.get("name") or row.get("动作名称")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            media.append({
+                "type": "exercise_gif",
+                "source": name or "exercise media",
+                "url": url,
+            })
+    return media
+
 async def process_agent_query(message: str, session_id: str,
                             image_path: Optional[str] = None,
                             file_path: Optional[str] = None,) -> Dict[str, Any]:
@@ -98,7 +129,7 @@ async def process_agent_query(message: str, session_id: str,
         route_logic = router_info.get("logic")
 
         # 提取相关源文档信息
-        sources_raw = result.get("sources", [])
+        sources_raw = [] if route == "general-query" else result.get("sources", [])
         sources = []
         if sources_raw:
             # 如果是字符串列表，转换为字典列表
@@ -107,6 +138,8 @@ async def process_agent_query(message: str, session_id: str,
                     sources.append({"document_id": src, "source": src})
             else:
                 sources = sources_raw
+        if route == "neo4j-query":
+            sources.extend(_extract_media_sources(result))
 
         return {
             "message": response_text,

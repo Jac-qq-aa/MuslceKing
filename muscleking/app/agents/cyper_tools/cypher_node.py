@@ -7,6 +7,7 @@ from langchain_openai import ChatOpenAI
 from muscleking.config import settings
 from muscleking.app.agents.retrieve.fitness_retriever import FitnessCypherRetriever
 from muscleking.app.agents.cyper_tools.cypher_utils import create_text2cypher_generation_node, create_text2cypher_validation_node, create_text2cypher_execution_node
+from muscleking.app.utils.exercise_i18n import normalize_exercise_query, translate_exercise_name, translate_terms
 
 
 
@@ -77,6 +78,43 @@ def create_cypher_query_node(
 
         # 创建自定义检索器实例，根据 Graph Schema 创建 Cypher 示例，用来引导大模型生成正确的 Cypher 查询语句
         cypher_retriever = FitnessCypherRetriever()
+
+        # The current exercise dataset stores action names in English. Keep a
+        # deterministic alias path for common Chinese exercise names so basic
+        # action questions do not depend on the LLM guessing the English title.
+        alias_rows = _query_exercise_alias(neo4j_graph, query)
+        if alias_rows:
+            return {
+                "cyphers": [
+                    CypherQueryOutputState(
+                        **{
+                            "task": state.get("task", ""),
+                            "query": query,
+                            "errors": errors,
+                            "records": {"rows": alias_rows},
+                            "steps": ["execute_cypher_alias_query"],
+                        }
+                    )
+                ],
+                "steps": ["execute_cypher_alias_query"],
+            }
+
+        entity_rows = _query_exercise_entity_vector(neo4j_graph, query)
+        if entity_rows:
+            return {
+                "cyphers": [
+                    CypherQueryOutputState(
+                        **{
+                            "task": state.get("task", ""),
+                            "query": query,
+                            "errors": errors,
+                            "records": {"rows": entity_rows},
+                            "steps": ["execute_exercise_entity_vector_query"],
+                        }
+                    )
+                ],
+                "steps": ["execute_exercise_entity_vector_query"],
+            }
 
         # 根据自定义的 Cypher，引导大模型生成当前输入问题的 Cypher 查询语句
         try:
@@ -200,3 +238,100 @@ def create_cypher_query_node(
             }
   
     return cypher_query
+
+
+def _query_exercise_alias(neo4j_graph: Any, query: str) -> List[Dict[str, Any]]:
+    """Resolve common Chinese action names to the English dataset names."""
+    query = normalize_exercise_query(query)
+    aliases = {
+        "深蹲": "squat",
+        "飞鸟": "fly",
+    }
+    keyword = next((value for key, value in aliases.items() if key in query), "")
+    if not keyword:
+        return []
+
+    rows = neo4j_graph.query(
+        """
+        MATCH (e:Exercise)-[:HAS_STEP]->(s:ExerciseStep)
+        WHERE toLower(e.name) CONTAINS $keyword
+          AND NOT toLower(e.name) CONTAINS 'row'
+          AND NOT toLower(e.name) CONTAINS 'butterfly'
+        OPTIONAL MATCH (e)-[:TARGETS_MUSCLE]->(m:Muscle)
+        OPTIONAL MATCH (e)-[:USES_EQUIPMENT]->(eq:Equipment)
+        WITH e, s, collect(DISTINCT m.name) AS muscles, collect(DISTINCT eq.name) AS equipment
+        ORDER BY
+          CASE
+            WHEN e.name = 'squat to overhead reach' THEN 0
+            WHEN e.name = 'band squat' THEN 1
+            WHEN e.name = 'barbell zercher squat' THEN 2
+            WHEN e.name = 'dumbbell fly' THEN 0
+            WHEN e.name = 'dumbbell incline fly' THEN 1
+            WHEN e.name = 'cable standing fly' THEN 2
+            WHEN e.name = 'cable middle fly' THEN 3
+            ELSE 10
+          END,
+          s.order
+        RETURN coalesce(e.name_zh, e.name) AS 动作,
+               e.name AS 动作英文,
+               muscles AS 目标肌群,
+               equipment AS 器械,
+               e.gif_url AS 媒体,
+               s.order AS 步骤序号,
+               s.instruction AS 动作说明
+        LIMIT 8
+        """,
+        params={"keyword": keyword},
+    )
+    return _localize_exercise_rows(rows or [])
+
+
+def _query_exercise_entity_vector(neo4j_graph: Any, query: str) -> List[Dict[str, Any]]:
+    """Semantic exercise entity recall for fuzzy Chinese action names."""
+    try:
+        from muscleking.app.services.exercise_entity_search import search_exercise_entities
+
+        hits = search_exercise_entities(query, top_k=3)
+    except Exception as exc:
+        logger.warning("Exercise entity vector search failed: {}", exc)
+        return []
+    ids = [hit.get("exercise_id") for hit in hits if hit.get("exercise_id") and float(hit.get("score", 0.0)) >= 0.35]
+    if not ids:
+        return []
+    rows = neo4j_graph.query(
+        """
+        UNWIND $ids AS exercise_id
+        MATCH (e:Exercise {id: exercise_id})-[:HAS_STEP]->(s:ExerciseStep)
+        OPTIONAL MATCH (e)-[:TARGETS_MUSCLE]->(m:Muscle)
+        OPTIONAL MATCH (e)-[:USES_EQUIPMENT]->(eq:Equipment)
+        WITH e, s, collect(DISTINCT m.name) AS muscles, collect(DISTINCT eq.name) AS equipment,
+             [idx IN range(0, size($ids) - 1) WHERE $ids[idx] = e.id][0] AS rank
+        ORDER BY rank, s.order
+        RETURN coalesce(e.name_zh, e.name) AS 动作,
+               e.name AS 动作英文,
+               muscles AS 目标肌群,
+               equipment AS 器械,
+               e.gif_url AS 媒体,
+               s.order AS 步骤序号,
+               s.instruction AS 动作说明
+        LIMIT 10
+        """,
+        params={"ids": ids},
+    )
+    return _localize_exercise_rows(rows or [])
+
+
+def _localize_exercise_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Translate common exercise result labels from the English dataset to Chinese."""
+    localized: List[Dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        original_name = str(item.get("动作英文") or item.get("动作") or "")
+        translated_name = translate_exercise_name(original_name)
+        if translated_name and translated_name != original_name:
+            item["动作英文"] = original_name
+            item["动作"] = str(item.get("动作") or translated_name)
+        item["目标肌群"] = translate_terms(item.get("目标肌群"))
+        item["器械"] = translate_terms(item.get("器械"))
+        localized.append(item)
+    return localized

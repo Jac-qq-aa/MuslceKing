@@ -59,7 +59,29 @@ RETURN e.name AS 动作名称,
 
 ## 数据来源
 
-本知识图谱数据来源于 exerciseDB API，包含以下字段映射：
+当前推荐主数据源为 `hasaneyldrm/exercises-dataset`。该数据源提供动作名称、部位、器械、目标肌群、多语言动作说明、分步说明和媒体引用 ID。媒体文件本身不入库，仅保存 `media_id`、`image`、`gif_url` 等引用字段。
+
+### hasaneyldrm/exercises-dataset 字段映射
+
+| 数据集字段 | 知识图谱节点/关系 |
+|------------|-------------------|
+| id | Exercise.id，格式为 `hasaneyldrm:{id}` |
+| name | Exercise.name |
+| category | Exercise.category，Category (BELONGS_TO_CATEGORY) |
+| body_part | Exercise.body_part |
+| equipment | Equipment (USES_EQUIPMENT) |
+| target | Muscle (TARGETS_MUSCLE {is_main: true}) |
+| secondary_muscles | Muscle (TARGETS_MUSCLE {is_main: false}) |
+| instructions.zh / instructions.en | Exercise.description |
+| instruction_steps.zh / instruction_steps.en | ExerciseStep (HAS_STEP) |
+| media_id, image, gif_url | Exercise 媒体引用属性，不作为可用媒体资产 |
+| created_at | Exercise.source_created_at |
+
+向量知识库使用同一份标准化动作数据生成文本内容，包含动作名称、器械、部位、目标肌肉、辅助肌肉、动作类型、概述和步骤。结构化筛选优先走 Graph，自然语言模糊检索和说明问答走向量库。
+
+### Legacy exerciseDB 字段映射
+
+历史导入脚本仍兼容 exerciseDB API，包含以下字段映射：
 
 | exerciseDB 字段 | 知识图谱节点/关系 |
 |-----------------|-------------------|

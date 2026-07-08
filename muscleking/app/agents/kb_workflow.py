@@ -252,6 +252,9 @@ def create_kb_multi_tool_workflow(
         if route != "external" and not tools:
             tools = ["postgres", "milvus"]
             kb_logger.info("Router 未指定工具，使用默认策略: postgres 优先 + milvus 兜底")
+        elif route != "external" and "postgres" in tools and "milvus" not in tools:
+            tools.append("milvus")
+            kb_logger.info("Router 选择了 postgres，自动追加 Milvus 作为无结果兜底")
         kb_logger.info(
             "KB router decision: {} tools={} ({})",
             route,
@@ -408,12 +411,12 @@ def create_kb_multi_tool_workflow(
                         filter_expr=filter_expr,
                         filter_by_similarity=not knowledge_service.enable_rerank,
                     )
-                    # 通过doc.copy对象，重新整理一下字典里的各种字段，然后加到 milvus_results 里
+                    # 复制并整理检索结果，避免修改底层返回对象。
                     for doc in docs:
-                        doc.copy = dict(doc)
-                        doc.copy["metadata"] = dict(doc.get("metadata", {}))
-                        doc.copy["tool"] = "milvus"
-                        milvus_results.append(doc.copy)
+                        doc_copy = dict(doc)
+                        doc_copy["metadata"] = dict(doc.get("metadata", {}))
+                        doc_copy["tool"] = "milvus"
+                        milvus_results.append(doc_copy)
                     kb_logger.info(
                         "✅ Milvus 返回 {} 条结果",
                         len(milvus_results),
@@ -576,6 +579,7 @@ def create_kb_multi_tool_workflow(
             external_context = external_context,
         )
 
+        answer = ""
         try:
             response = await llm.ainvoke(prompt)
             content = getattr(response, "content", None)
@@ -584,10 +588,17 @@ def create_kb_multi_tool_workflow(
             else:
                 answer = str(content).strip()
         except Exception as e:
-            kb_logger.error(f"Finalize error: {e}", e)
+            kb_logger.error("Finalize error: {}", e)
             
         if not answer:
-            answer = "检索已完成，但当前无法生成可靠的菜谱文化回答。"
+            if local_results or external_results:
+                answer = (
+                    "已检索到相关健身科普资料，但当前大模型总结失败。"
+                    "以下是可追溯的原始检索内容：\n\n"
+                    f"{local_context}\n\n{external_context}"
+                ).strip()
+            else:
+                answer = "检索已完成，但当前健身知识库没有找到足够相关的资料。"
 
         return {
             "answer": answer,
@@ -617,4 +628,3 @@ def create_kb_multi_tool_workflow(
     graph_builder.add_edge("finalize", END)
 
     return graph_builder.compile()
-

@@ -23,7 +23,7 @@ class Router(BaseModel):
         "general-query",
         "additional-query",
         "kb-query",
-        "lightrag-query",
+        "neo4j-query",
         # "image-query",
         # "file-query",
         # "text2sql-query",

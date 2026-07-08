@@ -78,7 +78,7 @@ async def analyze_and_route_query(
         "general-query",
         "additional-query",
         "kb-query",
-        "lightrag-query",
+        "neo4j-query",
         # "image-query",
         # "file-query",
         # "text2sql-query",
@@ -118,14 +118,14 @@ async def analyze_and_route_query(
 
 # 意图识别：启发式路由
 def _heuristic_router(question: str) -> Optional[Router]:
-    """基于关键词的启发式路由,用于分类用户query.(只写了lightrag-query和general-query的关键词)"""
+    """基于关键词的启发式路由,用于分类用户query."""
     if not question:
         return None
 
     lowered = question.lower()
 
-    # === lightrag 关键词：动作要点 / 训练步骤 / 计划分解 ===
-    lightrag_keywords = [
+    # === Neo4j 图查询关键词：动作要点 / 训练步骤 / 计划分解 ===
+    neo4j_keywords = [
         "怎么练","如何练","怎么做",
         "如何做","动作","要点","姿势","计划","训练计划",
     ]
@@ -136,11 +136,11 @@ def _heuristic_router(question: str) -> Optional[Router]:
          "推荐电影", "推荐书", "如何学习", "考试",
     ]
 
-    # --- 匹配 lightrag ---
-    if any(keyword in lowered for keyword in lightrag_keywords):
+    # --- 匹配 Neo4j 图查询 ---
+    if any(keyword in lowered for keyword in neo4j_keywords):
         return Router(
-            type="lightrag-query",
-            logic="keyword fallback: lightrag",
+            type="neo4j-query",
+            logic="keyword fallback: neo4j graph query",
             question=question,
         )
     # --- 匹配 general ---
@@ -185,7 +185,7 @@ def route_query(
         return "respond_to_general_query"
     elif _type == "additional-query":
         return "get_additional_info"
-    elif _type in ("lightrag-query", "text2sql-query"):  # 图查询或结构化问数
+    elif _type in ("neo4j-query", "text2sql-query"):  # 图查询或结构化问数
         return "create_research_plan"
     # elif _type == "image-query":
     #     return "create_image_query"
@@ -235,13 +235,15 @@ async def respond_to_general_query(
         logic=router.logic
     )
 
-    messages = [{"role": "system", "content": system_prompt}] + state.messages
+    current_message = state.messages[-1] if state.messages else {"role": "user", "content": ""}
+    messages = [{"role": "system", "content": system_prompt}, current_message]
     try:
         response = await model.ainvoke(messages)
     except Exception as exc:
         logger.warning("general-query LLM response failed: {}", exc)
         response = AIMessage(content="健身小伙伴您好～我在这里，可以帮您解答训练动作、计划、营养和恢复相关问题。")
-    return {"messages": [response]}
+    response.additional_kwargs["sources"] = []
+    return {"messages": [response], "sources": [], "cyphers": []}
 
 
 
@@ -443,9 +445,9 @@ async def create_kb_query(
         # 将sources附加到消息的additional_kwargs中
         ai_message.additional_kwargs["sources"] = sources
 
-        return {"messages": [ai_message]}
+        return {"messages": [ai_message], "sources": sources}
     except Exception as exc:
-        logger.warning("KB multi-tool workflow unavailable (%s); falling back to direct search.", exc)
+        logger.exception("KB multi-tool workflow unavailable: {}", exc)
         return {
             "messages": [
                 AIMessage(
@@ -562,7 +564,13 @@ async def create_research_plan(
 
     try:
         response = await multi_tool_workflow.ainvoke(input_state)
-        return {"messages": [AIMessage(content=response["answer"])]}
+        sources = _collect_media_sources_from_cyphers(response.get("cyphers", []))
+        answer_text = response.get("answer", "")
+        if _is_empty_graph_answer(answer_text, response):
+            answer_text = await _fallback_graph_answer(model, last_message)
+        ai_message = AIMessage(content=answer_text)
+        ai_message.additional_kwargs["sources"] = sources
+        return {"messages": [ai_message], "sources": sources}
     except Exception as exc:
         logger.warning("research workflow unavailable: {}", exc)
         return {
@@ -578,6 +586,97 @@ async def create_research_plan(
         }
 
 
+def _is_empty_graph_answer(answer_text: str, response: Dict[str, Any]) -> bool:
+    """Detect graph-query empty results that should fall back to general LLM guidance."""
+    if "暂无可总结的健身数据" in (answer_text or ""):
+        return True
+    cyphers = response.get("cyphers", [])
+    if not cyphers:
+        return False
+    for cypher in cyphers:
+        if hasattr(cypher, "model_dump"):
+            cypher = cypher.model_dump()
+        if not isinstance(cypher, dict):
+            continue
+        records = cypher.get("records") or {}
+        if isinstance(records, dict):
+            rows = records.get("rows") or records.get("result") or []
+            if isinstance(rows, list) and rows:
+                return False
+            if isinstance(records.get("result"), str) and records["result"].strip():
+                return False
+        elif isinstance(records, list) and records:
+            return False
+    return True
+
+
+async def _fallback_graph_answer(model: ChatOpenAI, question: str) -> str:
+    """Use the LLM for basic guidance when Neo4j has no matching structured rows."""
+    prompt = [
+        {
+            "role": "system",
+            "content": (
+                "你是 MuscleKing 健身助手。当前 Neo4j 动作图谱没有检索到可用记录，"
+                "请基于通用健身知识给出保守、可执行的基础训练建议。"
+                "必须使用简体中文；不要声称来自图谱；涉及疼痛、伤病或不适时提醒停止并咨询专业人士。"
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"用户问题：{question}\n\n"
+                "请先说明“当前图谱没有命中对应动作数据，以下为基础训练建议”，"
+                "然后给出动作要点、常见错误和安全注意事项。"
+            ),
+        },
+    ]
+    try:
+        response = await model.ainvoke(prompt)
+        content = getattr(response, "content", "")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    except Exception as exc:
+        logger.warning("Graph empty-result fallback LLM failed: {}", exc)
+    return (
+        "当前图谱没有命中对应动作数据，以下为基础训练建议：\n"
+        "先用轻重量熟悉动作轨迹，保持核心收紧和关节稳定；动作过程中避免耸肩、借力或快速下放。"
+        "如果训练中出现尖锐疼痛、麻木或关节不适，请立即停止并咨询专业人士。"
+    )
+
+
+def _collect_media_sources_from_cyphers(cyphers: Any) -> List[Dict[str, Any]]:
+    """Collect exercise media URLs from child graph Cypher records."""
+    media: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for cypher in cyphers or []:
+        if hasattr(cypher, "model_dump"):
+            cypher = cypher.model_dump()
+        if not isinstance(cypher, dict):
+            continue
+        records = cypher.get("records") or {}
+        rows = []
+        if isinstance(records, dict):
+            rows = records.get("rows") or records.get("result") or []
+        elif isinstance(records, list):
+            rows = records
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            url = row.get("媒体") or row.get("gif_url") or row.get("media_url")
+            name = row.get("动作") or row.get("name") or row.get("动作名称")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            media.append({
+                "type": "exercise_gif",
+                "source": name or "exercise media",
+                "url": url,
+            })
+    return media
+
+
 
 
 checkpointer = MemorySaver()
@@ -589,7 +688,7 @@ builder.add_node("analyze_and_route_query", analyze_and_route_query) # 意图识
 
 builder.add_node("respond_to_general_query", respond_to_general_query)# 默认回复
 builder.add_node("get_additional_info", get_additional_info) # 额外信息
-builder.add_node("create_research_plan", create_research_plan)  # 这里是lightrag neo4j-query
+builder.add_node("create_research_plan", create_research_plan)  # Neo4j graph query
 builder.add_node("create_kb_query", create_kb_query)
 # builder.add_node(create_image_query)
 # builder.add_node(create_file_query)

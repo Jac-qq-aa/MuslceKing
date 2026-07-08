@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     MILVUS_HOST: str = "localhost"
     MILVUS_PORT: int = 19530
     MILVUS_COLLECTION: str = "fitness"
+    EXERCISE_ENTITY_COLLECTION: str = "exercise_entities"
     MILVUS_INDEX_TYPE: str = "IVF_FLAT" # 倒排索引（IVF） + 精确计算（FLAT）
     MILVUS_METRIC_TYPE: str = "IP"  # 内积（Inner Product）
 

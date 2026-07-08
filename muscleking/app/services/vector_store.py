@@ -88,6 +88,8 @@ class VectorStore:
             FieldSchema(name="content", dtype=DataType.VARCHAR, max_length=65535),
             FieldSchema(name="exercise_id", dtype=DataType.VARCHAR, max_length=256),
             FieldSchema(name="name",dtype=DataType.VARCHAR, max_length=256),
+            FieldSchema(name="source", dtype=DataType.VARCHAR, max_length=2048),
+            FieldSchema(name="category", dtype=DataType.VARCHAR, max_length=256),
         ]
 
         # 创建集合schema
@@ -147,6 +149,8 @@ class VectorStore:
                 contents,
                 [metadata.get("exercise_id","") for metadata in metadatas],  # exercise_id即父文档id
                 [metadata.get("name","") for metadata in metadatas],
+                [metadata.get("source","") for metadata in metadatas],
+                [metadata.get("category","") for metadata in metadatas],
             ]
             # 批量插入数据
             self.collection.insert(entities)
@@ -190,7 +194,7 @@ class VectorStore:
                 param=search_params,
                 limit=top_k,
                 expr=filter_expr,
-                output_fields=["id", "content", "exercise_id", "name"],
+                output_fields=["id", "content", "exercise_id", "name", "source", "category"],
             )
             # 格式化搜索结果
             formatted_results = []
@@ -203,6 +207,8 @@ class VectorStore:
                         "metadata": {
                             "exercise_id": hit.entity.get("exercise_id"),
                             "name": hit.entity.get("name"),
+                            "source": hit.entity.get("source"),
+                            "category": hit.entity.get("category"),
                         }
                     }
                     formatted_results.append(search_result)

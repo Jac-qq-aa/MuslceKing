@@ -216,7 +216,7 @@ class KnowledgeBaseService:
         )
 
         for candidate, score in zip(candidates, scores):
-            candidate["rerank_score"] = score
+            candidate["rerank_score"] = float(score)
 
         candidates.sort(key=lambda x: x["rerank_score"], reverse=True)
         return candidates[:top_k]
@@ -367,7 +367,7 @@ class KnowledgeBaseService:
 
         return {"add_count": len(ids) if success else 0, "ids": ids, "stored": success}
 
-    def _normalize_str_list(value) -> List[str]:
+    def _normalize_str_list(self, value) -> List[str]:
         """把字符串或字符串列表统一转换为字符串列表"""
         if isinstance(value, list):
             return value

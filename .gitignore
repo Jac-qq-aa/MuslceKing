@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 muscleking.db
+.codegraph/
+.env
+frontend/node_modules/
+frontend/dist/
